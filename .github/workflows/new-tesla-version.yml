@@ -1,0 +1,84 @@
+name: New Tesla app version
+
+# Makes a release when main or Google Play has a newer version of the Tesla app than the newest release.
+# Dependabot can't do this: it only follows packages.
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  push:
+    branches: ["main"]
+    paths: ["app/config.py"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: new-tesla-version
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  look:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tesla: ${{ steps.look.outputs.tesla }}
+      version: ${{ steps.look.outputs.version }}
+      patch: ${{ steps.look.outputs.patch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          value() { grep -oP "^$1 = \"\K[^\"]+(?=\")"; }
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          released=$(gh api "repos/$GITHUB_REPOSITORY/contents/app/config.py?ref=$tag" -H "Accept: application/vnd.github.raw" | value TESLA_APP_VERSION)
+          main=$(value TESLA_APP_VERSION < app/config.py)
+          play=$(curl -fsSL --max-time 30 "https://play.google.com/store/apps/details?id=com.teslamotors.tesla" |
+            grep -oP '\[\[\["\K\d+\.\d+\.\d+-\d+(?="\])')
+          echo "Release $tag: $released, main: $main, Google Play: $play"
+          tesla=$(printf '%s\n' "$released" "$main" "$play" | sort -V | tail -1)
+          [ "$tesla" != "$released" ] || exit 0
+
+          version=$(value VERSION < app/config.py | awk -F. -v OFS=. '{ $NF++; print }')
+          sed -i -E "s/^(TESLA_APP_VERSION =).*/\1 \"$tesla\"/; s/^(VERSION =).*/\1 \"$version\"/" app/config.py
+          {
+            echo "tesla=$tesla"
+            echo "version=$version"
+            echo "patch=$(git diff | base64 -w0)"
+          } >> "$GITHUB_OUTPUT"
+      - run: python3 -m unittest discover -s tests
+
+  release:
+    needs: look
+    if: needs.look.outputs.patch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TESLA: ${{ needs.look.outputs.tesla }}
+          VERSION: ${{ needs.look.outputs.version }}
+          PATCH: ${{ needs.look.outputs.patch }}
+        run: |
+          base64 -d <<< "$PATCH" | git apply
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release $VERSION with version $TESLA of the Tesla app"
+          git tag "$VERSION"
+          git push --atomic origin HEAD:main "$VERSION"
+
+          # The script's own updater wants a zip with its checksum.
+          name=tesla-order-status-$VERSION
+          git archive --prefix="$name/" -o "$name.zip" HEAD
+          sha256sum "$name.zip" > "$name.zip.sha256"
+          gh release create "$VERSION" "$name.zip" "$name.zip.sha256" --verify-tag --title "$VERSION" \
+            --notes "Uses version $TESLA of the Tesla app." --generate-notes
