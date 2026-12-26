@@ -7,11 +7,13 @@ from typing import Any, Dict
 # -------------------------
 # Constants
 # -------------------------
+# This and VERSION are raised by .github/workflows/new-tesla-version.yml
 TESLA_APP_VERSION = "4.55.5-4193"
-TESLA_USER_AGENT = "Tesla/4.55.5 (com.teslamotors.tesla; build:4193; Android 14)"
-TESLA_X_USER_AGENT = "TeslaApp/4.55.5-4193/4193/android/14"
+_app, _build = TESLA_APP_VERSION.split("-")
+TESLA_USER_AGENT = f"Tesla/{_app} (com.teslamotors.tesla; build:{_build}; Android 14)"
+TESLA_X_USER_AGENT = f"TeslaApp/{TESLA_APP_VERSION}/{_build}/android/14"
 TODAY = time.strftime("%Y-%m-%d")
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 NETWORK_POLICY_MESSAGE = "Only Tesla API traffic and GitHub update checks are allowed. Telemetry and third-party data sharing are disabled."
 
 # -------------------------

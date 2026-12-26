@@ -7,33 +7,42 @@ on:
       - "pyproject.toml"
       - ".github/workflows/black.yml"
 
-permissions:
-  contents: write
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
+  # Black runs without write access. Only its changes go to the job that commits.
   format:
-    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
+    outputs:
+      patch: ${{ steps.black.outputs.patch }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref_name }}
+          persist-credentials: false
+      - id: black
+        run: |
+          pipx run black .
+          echo "patch=$(git diff -- '*.py' | base64 -w0)" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Black
-        run: python -m pip install --upgrade black
-
-      - name: Run Black
-        run: python -m black .
-
-      - name: Commit formatting changes
-        uses: stefanzweifel/git-auto-commit-action@v7
-        with:
-          commit_message: "style: run black"
-          branch: ${{ github.ref_name }}
+  commit:
+    needs: format
+    if: needs.format.outputs.patch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          PATCH: ${{ needs.format.outputs.patch }}
+        run: |
+          base64 -d <<< "$PATCH" | git apply
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "style: run black" -- '*.py'
+          git push
